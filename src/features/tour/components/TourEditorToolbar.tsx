@@ -60,7 +60,7 @@ export function TourEditorToolbar({
           data-tour-highlight="run"
           data-tour-primary-action=""
           onClick={onRun}
-          className={cn(styles.primaryAction, 'min-h-9 gap-1.5 px-3 font-semibold')}
+          className={cn(styles.primaryAction, 'min-h-11 min-w-11 gap-1.5 px-3 font-semibold')}
         >
           {running
             ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -76,7 +76,7 @@ export function TourEditorToolbar({
             onClick={onCancelRun}
             aria-label={labels.cancel}
             title={labels.cancel}
-            className="min-h-9 gap-1.5 px-2.5 text-error-foreground hover:text-error-foreground"
+            className="min-h-11 min-w-11 gap-1.5 px-2.5 text-error-foreground hover:text-error-foreground"
           >
             <Square className="size-3.5 fill-current" aria-hidden="true" />
             <span className="hidden sm:inline">{labels.cancel}</span>
@@ -91,7 +91,7 @@ export function TourEditorToolbar({
           onClick={onReset}
           title={labels.reset}
           aria-label={labels.reset}
-          className="min-h-9 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground"
+          className="min-h-11 min-w-11 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground"
         >
           <RotateCcw className="size-4" aria-hidden="true" />
           <span className="hidden sm:inline">{labels.reset}</span>
@@ -105,7 +105,7 @@ export function TourEditorToolbar({
           onClick={onFormat}
           title={labels.format}
           aria-label={labels.format}
-          className="size-9 text-muted-foreground hover:text-foreground"
+          className="size-11 text-muted-foreground hover:text-foreground"
         >
           <WandSparkles className="size-4" aria-hidden="true" />
         </Button>
@@ -123,7 +123,7 @@ export function TourEditorToolbar({
           title={outputLabel}
           onClick={onToggleOutput}
           className={cn(
-            'size-9 text-muted-foreground hover:text-foreground',
+            'size-11 text-muted-foreground hover:text-foreground',
             outputExpanded && 'bg-accent text-accent-foreground',
           )}
         >
