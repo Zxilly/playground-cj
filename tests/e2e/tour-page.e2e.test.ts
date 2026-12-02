@@ -175,8 +175,15 @@ describe('tour page e2e', () => {
       expect(await mobilePage.getByRole('button', { name: '收起代码', exact: true }).isVisible()).toBe(true)
       expect(await toggle.getAttribute('aria-expanded')).toBe('true')
       await expect.poll(() => mobilePage.getByRole('button', { name: '运行', exact: true }).isEnabled(), { timeout: 90_000 }).toBe(true)
-      await mobilePage.getByRole('button', { name: '运行', exact: true }).click()
+      const outputToggle = editorContent.locator('button[aria-controls="tour-output-content"]')
       const output = editorContent.locator('#tour-output-content').getByRole('tabpanel')
+      const [response] = await Promise.all([
+        mobilePage.waitForResponse(response => new URL(response.url()).pathname === '/api/run' && response.request().method() === 'POST'),
+        editorContent.getByRole('button', { name: '运行', exact: true }).click(),
+      ])
+      expect(response.status()).toBe(200)
+      await expect.poll(() => outputToggle.getAttribute('aria-expanded')).toBe('true')
+      await expect.poll(async () => (await editorContent.locator('#tour-output-panel').boundingBox())?.height ?? 0).toBeGreaterThan(90)
       await output.waitFor({ state: 'visible' })
       await expect.poll(() => output.textContent()).toContain('mobile-output-kept')
 
