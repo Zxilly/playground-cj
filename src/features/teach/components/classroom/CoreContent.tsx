@@ -2,12 +2,17 @@
 
 import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
+import { Trans, useLingui } from '@lingui/react/macro'
 import type { CoreContentBlock, CourseContentPack } from '@/lib/teach/classroom/content-packs'
 import { TeachMarkdown } from '@/features/teach/components/blocks/TeachMarkdown'
 import { cn } from '@/lib/utils'
 import { useRootDarkMode } from '@/lib/theme/useRootDarkMode'
 
-function CodeBlock({ block }: { block: Extract<CoreContentBlock, { type: 'code_sample' }> }) {
+function CodeBlock({
+  block,
+}: {
+  block: Extract<CoreContentBlock, { type: 'code_sample' }>
+}) {
   const [highlight, setHighlight] = useState<{
     key: string
     html: string
@@ -36,7 +41,7 @@ function CodeBlock({ block }: { block: Extract<CoreContentBlock, { type: 'code_s
   return (
     <figure className="overflow-hidden rounded-md border border-border/70 bg-muted/20">
       <figcaption className="border-b border-border/60 px-3 py-1.5 text-xs font-medium text-muted-foreground">
-        Cangjie
+        <Trans>仓颉代码</Trans>
       </figcaption>
       {html
         ? (
@@ -70,6 +75,8 @@ export function CoreContent({
   exposureLabel?: string
   showSource?: boolean
 }) {
+  const { t } = useLingui()
+
   return (
     <article
       data-core-content-id={block.id}
@@ -87,7 +94,7 @@ export function CoreContent({
         ? <TeachMarkdown markdown={block.markdown} source="validated" />
         : <CodeBlock block={block} />}
       {showSource && (
-        <ul aria-label="Source References" className="space-y-1 border-t border-border/60 pt-2">
+        <ul aria-label={t`参考来源`} className="space-y-1 border-t border-border/60 pt-2">
           {block.sourceReferences.map(source => (
             <li key={`${source.sourceId}:${source.ref}`} className="flex items-start gap-1.5 text-xs text-muted-foreground">
               <ExternalLink aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
@@ -119,10 +126,8 @@ export function ContentReferenceGroup({
         return block
           ? <CoreContent key={blockId} block={block} showSource />
           : (
-              <p key={blockId} role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">
-                Current Course invariant failed: missing Core Content Block
-                {' '}
-                {blockId}
+              <p key={blockId} role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-error-foreground">
+                <Trans>这部分课程内容在当前课程版本中暂不可用，请刷新页面或在复习页查看最新内容。</Trans>
               </p>
             )
       })}

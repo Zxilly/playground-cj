@@ -733,12 +733,12 @@ describe('playgroundView student flow', () => {
     render(<PlaygroundView />, { wrapper: Wrapper })
     fireEvent.click(screen.getByTestId('playground-run'))
 
-    await waitFor(() => expect(screen.getByTestId('playground-stderr').innerHTML).toContain('color:rgb(187,0,0)'))
+    await waitFor(() => expect(screen.getByTestId('playground-stderr').innerHTML).toContain('class="ansi-red-fg"'))
     const diagnostic = screen.getByTestId('playground-stderr')
     expect(diagnostic.textContent).toContain('error: expected expression')
     expect(diagnostic.textContent).not.toContain('/opt/cangjie/bin/cjc')
     expect(diagnostic.textContent).not.toContain(ESC)
-    expect(diagnostic.innerHTML).toContain('color:rgb(187,0,0)')
+    expect(diagnostic.innerHTML).toContain('class="ansi-red-fg"')
     expect(diagnostic.className).toContain('text-error-foreground')
 
     const raw = screen.getByTestId('playground-stderr-raw')
@@ -788,8 +788,29 @@ describe('playgroundView student flow', () => {
     render(<PlaygroundView />, { wrapper: Wrapper })
     fireEvent.click(screen.getByTestId('playground-run'))
 
-    await waitFor(() => expect(screen.getByTestId('playground-program-output').innerHTML).toContain('color:rgb(187,0,0)'))
+    await waitFor(() => expect(screen.getByTestId('playground-program-output').innerHTML).toContain('class="ansi-red-fg"'))
     expect(screen.getByTestId('playground-program-output').textContent).toBe('red output')
     expect(screen.getByTestId('playground-runtime-stderr').textContent).toBe('separate error channel')
+  })
+
+  it('cancels an in-flight run, dismisses the scope note, and protects inactive tab close buttons', async () => {
+    runner.run.mockImplementationOnce(() => new Promise<RunResult>(() => {}))
+    render(<PlaygroundView />, { wrapper: Wrapper })
+
+    expect(screen.getByTestId('playground-format')).toBeTruthy()
+    expect(screen.getByTestId('playground-close-tab').className).toContain('pointer-events-none')
+    expect(screen.getByTestId('playground-close-tab').className).toContain('group-data-[active=true]:pointer-events-auto')
+
+    fireEvent.click(screen.getByTestId('playground-scope-note-dismiss'))
+    expect(screen.queryByTestId('playground-scope-note')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('playground-run'))
+    const cancel = screen.getByTestId('playground-cancel-run')
+    expect(usePlaygroundSession.getState().tabs[0]?.running).toBe(true)
+
+    fireEvent.click(cancel)
+    await waitFor(() => {
+      expect(usePlaygroundSession.getState().tabs[0]?.running).toBe(false)
+    })
   })
 })
