@@ -2,20 +2,19 @@
 
 import { MonacoEditorReactComp } from '@/modules/cangjie-editor/components/EditorWrapper'
 import { useCodeRunner } from '@/modules/cangjie-editor/hooks/useCodeRunner'
-import { Toaster } from '@/components/ui/sonner'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { registerEditorActions } from '@/lib/monaco/actions'
-import { compilerMarkers } from '@/lib/monaco/compiler-markers'
-import { saveAsFile } from '@/lib/file'
+import { clearCompilerMarkers as clearModelCompilerMarkers, setCompilerMarkers } from '@/lib/monaco/compiler-markers'
+import type { RunResult } from '@/lib/runner'
 import { t } from '@lingui/core/macro'
 import { toast } from 'sonner'
-import * as monaco from '@codingame/monaco-vscode-editor-api'
 import type { MonacoEditorHandle } from '@/modules/cangjie-editor/components/EditorWrapper'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePanelRef } from 'react-resizable-panels'
 import { useMedia } from 'react-use'
 import { useEditorBridge } from '@/modules/cangjie-editor/context/useEditorBridge'
 import { useTourEditorStore } from '@/stores/tourEditor'
+import { useTourProgressStore } from '@/stores/tourProgress'
 import { TourEditorLoading } from './TourEditorLoading'
 import { TourEditorToolbar } from './TourEditorToolbar'
 import { TourNativeOutput } from './TourNativeOutput'
@@ -28,6 +27,7 @@ interface TourEditorProps {
 }
 
 const TOUR_RUN_MARKER_OWNER = 'tour-run'
+const DRAFT_SAVE_DEBOUNCE_MS = 300
 
 export function TourEditor({
   code,
@@ -37,8 +37,18 @@ export function TourEditor({
   const scopeKey = sectionKey ?? code
   const editorAppRef = useRef<MonacoEditorHandle | undefined>(undefined)
   const actionsRef = useRef<{ dispose: () => void } | null>(null)
+  const contentChangeRef = useRef<{ dispose: () => void } | null>(null)
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
+  const suppressDraftSaveRef = useRef(false)
   const [editorReady, setEditorReady] = useState(false)
+  const [editorError, setEditorError] = useState<Error | null>(null)
   const [running, setRunning] = useState(false)
+  const [runResultState, setRunResultState] = useState<{ scopeKey: string, result: RunResult | null }>({
+    scopeKey,
+    result: null,
+  })
+  const runResult = runResultState.scopeKey === scopeKey ? runResultState.result : null
   const [outputRevealRequest, setOutputRevealRequest] = useState(0)
   const [outputState, setOutputState] = useState({ scopeKey, expanded: false })
   if (outputState.scopeKey !== scopeKey)
@@ -69,6 +79,11 @@ export function TourEditor({
   const setActiveTab = useTourEditorStore(state => state.setActiveTab)
   const resetOutputs = useTourEditorStore(state => state.resetOutputs)
   const setInitialCode = useTourEditorStore(state => state.setInitialCode)
+
+  const initialEditorCode = useMemo(() => {
+    const restored = useTourProgressStore.getState().hydrate()
+    return restored.drafts[scopeKey] ?? code
+  }, [code, scopeKey])
 
   useEffect(() => {
     if (!outputVisible) {
@@ -122,6 +137,10 @@ export function TourEditor({
     }
   }, [setOutputExpanded])
 
+  const setRunResult = useCallback((result: RunResult | null) => {
+    setRunResultState({ scopeKey: scopeKeyRef.current, result })
+  }, [])
+
   const store = useTourEditorStore.getState()
   const { run, format } = useCodeRunner({
     scopeKey,
@@ -129,6 +148,7 @@ export function TourEditor({
       setToolOutput: store.setCompilerOutput,
       setProgramOutput: store.setProgramOutput,
       setTruncation: store.setTruncation,
+      setResult: setRunResult,
     },
     onRunningChange: handleRunningChange,
   })
@@ -136,7 +156,7 @@ export function TourEditor({
   const clearCompilerMarkers = useCallback(() => {
     const model = editorAppRef.current?.getEditor()?.getModel()
     if (model)
-      monaco.editor.setModelMarkers(model, TOUR_RUN_MARKER_OWNER, [])
+      clearModelCompilerMarkers(model, TOUR_RUN_MARKER_OWNER)
   }, [])
 
   const syncCompilerMarkers = useCallback((output: string) => {
@@ -144,22 +164,34 @@ export function TourEditor({
     if (!model)
       return
 
-    monaco.editor.setModelMarkers(model, TOUR_RUN_MARKER_OWNER, compilerMarkers(output, model))
+    setCompilerMarkers(model, TOUR_RUN_MARKER_OWNER, output)
   }, [])
 
   useEffect(() => {
     codeRef.current = code
     setInitialCode(code)
+    resetOutputs()
+    clearCompilerMarkers()
+    runAbortRef.current?.abort()
+    runAbortRef.current = null
+
+    const restored = useTourProgressStore.getState().hydrate()
+    const targetCode = restored.drafts[scopeKey] ?? code
+
     const editor = editorAppRef.current?.getEditor()
     const model = editor?.getModel()
     if (!model)
       return
 
-    if (model.getValue() !== code)
-      model.setValue(code)
-
-    resetOutputs()
-    clearCompilerMarkers()
+    if (model.getValue() !== targetCode) {
+      suppressDraftSaveRef.current = true
+      try {
+        model.setValue(targetCode)
+      }
+      finally {
+        suppressDraftSaveRef.current = false
+      }
+    }
   }, [clearCompilerMarkers, code, resetOutputs, scopeKey, setInitialCode])
 
   useEffect(() => {
@@ -169,29 +201,89 @@ export function TourEditor({
   useEffect(() => {
     return () => {
       actionsRef.current?.dispose()
+      contentChangeRef.current?.dispose()
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current)
+        draftSaveTimerRef.current = null
+      }
+      runAbortRef.current?.abort()
       clearCompilerMarkers()
       bridge.editor.setEditor(undefined)
     }
   }, [clearCompilerMarkers, bridge.editor])
 
+  const handleCancelRun = useCallback(() => {
+    runAbortRef.current?.abort(new DOMException('Cancelled by user', 'AbortError'))
+  }, [])
+
   const onLoad = useCallback((editorApp: MonacoEditorHandle) => {
     editorAppRef.current = editorApp
     const ed = editorApp.getEditor()
+    setEditorError(null)
     setEditorReady(Boolean(ed))
     bridge.editor.setEditor(ed ?? undefined)
     actionsRef.current?.dispose()
     actionsRef.current = ed
       ? registerEditorActions(ed, {
-          run,
+          run: async (source, signal) => {
+            runAbortRef.current?.abort()
+            const controller = new AbortController()
+            runAbortRef.current = controller
+            const combinedSignal = AbortSignal.any([signal, controller.signal])
+            try {
+              await run(source, combinedSignal)
+            }
+            catch (error) {
+              if (controller.signal.aborted && !signal.aborted) {
+                const cancelledText = t`已取消运行`
+                useTourEditorStore.getState().setCompilerOutput(cancelledText)
+                useTourEditorStore.getState().setProgramOutput('')
+                toast.info(cancelledText)
+                return
+              }
+              throw error
+            }
+            finally {
+              if (runAbortRef.current === controller)
+                runAbortRef.current = null
+            }
+          },
           format,
-          save: (source) => {
-            saveAsFile(source)
+          onSave: (source) => {
+            if (draftSaveTimerRef.current) {
+              clearTimeout(draftSaveTimerRef.current)
+              draftSaveTimerRef.current = null
+            }
+            useTourProgressStore.getState().saveDraft(scopeKeyRef.current, source, codeRef.current)
             toast.success(t`已保存代码`)
           },
         })
       : null
+
+    contentChangeRef.current?.dispose()
+    const model = ed?.getModel()
+    if (model) {
+      contentChangeRef.current = model.onDidChangeContent(() => {
+        if (suppressDraftSaveRef.current)
+          return
+        if (draftSaveTimerRef.current)
+          clearTimeout(draftSaveTimerRef.current)
+        const activeKey = scopeKeyRef.current
+        const starter = codeRef.current
+        draftSaveTimerRef.current = setTimeout(() => {
+          draftSaveTimerRef.current = null
+          useTourProgressStore.getState().saveDraft(activeKey, model.getValue(), starter)
+        }, DRAFT_SAVE_DEBOUNCE_MS)
+      })
+    }
+
     syncCompilerMarkers(useTourEditorStore.getState().compilerOutput)
   }, [bridge.editor, format, run, syncCompilerMarkers])
+
+  const onError = useCallback((error: Error) => {
+    setEditorError(error)
+    setEditorReady(false)
+  }, [])
 
   const handleRun = useCallback(() => {
     void editorAppRef.current?.getEditor()?.getAction('cangjie.compile.run')?.run().catch(() => {})
@@ -205,14 +297,26 @@ export function TourEditor({
     const editor = editorAppRef.current?.getEditor()
     const model = editor?.getModel()
     if (editor && model) {
-      editor.pushUndoStop()
-      editor.executeEdits('tour.reset', [{ range: model.getFullModelRange(), text: codeRef.current }])
-      editor.pushUndoStop()
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current)
+        draftSaveTimerRef.current = null
+      }
+      suppressDraftSaveRef.current = true
+      try {
+        editor.pushUndoStop()
+        editor.executeEdits('tour.reset', [{ range: model.getFullModelRange(), text: codeRef.current }])
+        editor.pushUndoStop()
+      }
+      finally {
+        suppressDraftSaveRef.current = false
+      }
+      useTourProgressStore.getState().clearDraft(scopeKeyRef.current)
       resetOutputs()
+      setRunResult(null)
       setOutputExpanded(false)
       clearCompilerMarkers()
     }
-  }, [clearCompilerMarkers, resetOutputs, setOutputExpanded])
+  }, [clearCompilerMarkers, resetOutputs, setOutputExpanded, setRunResult])
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-tour-editor-root>
@@ -224,6 +328,7 @@ export function TourEditor({
         outputToggleRef={outputToggleRef}
         onToggleOutput={() => setOutputExpanded(!outputExpanded)}
         onRun={handleRun}
+        onCancelRun={running ? handleCancelRun : undefined}
         onFormat={handleFormat}
         onReset={handleReset}
       />
@@ -251,15 +356,16 @@ export function TourEditor({
             className="relative h-full min-h-0"
           >
             <MonacoEditorReactComp
-              code={code}
+              code={initialEditorCode}
               onLoad={onLoad}
+              onError={onError}
               locale={locale}
               statusBarCompactHeight={22}
               statusBarHostRef={statusBarHostRef}
             />
-            {!editorReady && (
+            {!editorReady && !editorError && (
               <div className="absolute inset-0 z-10">
-                <TourEditorLoading code={code} locale={locale} />
+                <TourEditorLoading code={initialEditorCode} locale={locale} />
               </div>
             )}
           </div>
@@ -290,11 +396,14 @@ export function TourEditor({
                   setOutputExpanded(false)
                   outputToggleRef.current?.focus()
                 }}
+                running={running}
+                onCancelRun={running ? handleCancelRun : undefined}
+                runResult={runResult}
                 programOutput={programOutput + (truncation.programStdout || truncation.programStderr
-                  ? `\n\n${locale === 'en' ? 'Program output was truncated.' : '程序输出已截断。'}`
+                  ? `\n\n${t`程序输出已截断。`}`
                   : '')}
                 compilerOutput={toolOutput + (truncation.compilerOutput
-                  ? `\n\n${locale === 'en' ? 'Compiler output was truncated.' : '编译器输出已截断。'}`
+                  ? `\n\n${t`编译器输出已截断。`}`
                   : '')}
               />
             )}
@@ -303,10 +412,6 @@ export function TourEditor({
       </ResizablePanelGroup>
 
       <div id="tour-editor-statusbar" ref={statusBarHostRef} className={styles.statusBar} />
-
-      <div className="shrink-0">
-        <Toaster richColors closeButton position="top-center" />
-      </div>
     </div>
   )
 }

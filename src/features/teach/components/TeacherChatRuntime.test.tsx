@@ -1,7 +1,8 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { act, cleanup, render as rtlRender, waitFor } from '@testing-library/react'
+import type { ReactElement, ReactNode } from 'react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TestI18nProvider } from '@/modules/i18n/test-i18n'
 import type { WorkspaceContextValue } from '@/features/teach/context/workspace-context'
 import { WorkspaceContext } from '@/features/teach/context/workspace-context'
 import { useWorkspaceStore } from '@/features/teach/state/workspace-store'
@@ -13,6 +14,29 @@ import type {
   AIClassroomExecutionOptions,
   ClassroomCommand,
 } from '@/lib/teach/classroom/ai-classroom'
+
+function detectTestLocale(node: ReactNode): 'zh' | 'en' {
+  if (node && typeof node === 'object' && 'props' in node) {
+    const props = (node as ReactElement<{ lang?: unknown, children?: ReactNode }>).props
+    if (props?.lang === 'zh' || props?.lang === 'en')
+      return props.lang
+    if (props?.children)
+      return detectTestLocale(props.children)
+  }
+  return 'en'
+}
+
+function render(ui: ReactElement) {
+  const locale = detectTestLocale(ui)
+  const view = rtlRender(<TestI18nProvider locale={locale}>{ui}</TestI18nProvider>)
+  return {
+    ...view,
+    rerender: (nextUi: ReactElement) => {
+      const nextLocale = detectTestLocale(nextUi)
+      return view.rerender(<TestI18nProvider locale={nextLocale}>{nextUi}</TestI18nProvider>)
+    },
+  }
+}
 
 const mocks = vi.hoisted(() => ({
   abortSignal: new AbortController().signal,
@@ -31,6 +55,7 @@ const mocks = vi.hoisted(() => ({
     }),
   },
   config: {},
+  setSettingsDialogOpen: vi.fn(),
   threadRunning: false,
   chatRuntimeOptions: [] as Array<{
     messages?: TeacherChatMessage[]
@@ -147,6 +172,7 @@ vi.mock('@/stores/llmConfig', () => ({
     keySource: 'manual',
     autoQuota: null,
     setAutoQuota: vi.fn(),
+    setSettingsDialogOpen: mocks.setSettingsDialogOpen,
   }),
 }))
 vi.mock('@/features/teach/context/abort-scope', () => ({
@@ -727,6 +753,40 @@ describe('teacherChatRuntime', () => {
     await waitFor(() => {
       expect(rendered.queryByTestId('teacher-runtime-error')).toBeNull()
     })
+  })
+
+  it('classifies 401/403 and 404 errors with a one-click AI settings action', async () => {
+    const rendered = render(
+      <WorkspaceContext value={context}>
+        <TeacherChatRuntime lang="zh" />
+      </WorkspaceContext>,
+    )
+    await waitFor(() => expect(mocks.chatRuntimeOptions.length).toBeGreaterThan(0))
+
+    act(() => {
+      mocks.chatRuntimeOptions.at(-1)?.onError?.(
+        new Error('401 Unauthorized: invalid api key'),
+      )
+      mocks.chatRuntimeOptions.at(-1)?.onFinish?.({
+        isError: true,
+        messages: [],
+      })
+    })
+    expect(rendered.getByTestId('teacher-runtime-error').textContent).toContain('API Key 无效或无权限')
+    rendered.getByTestId('teacher-runtime-error-settings').click()
+    expect(mocks.setSettingsDialogOpen).toHaveBeenCalledWith(true)
+
+    act(() => {
+      mocks.chatRuntimeOptions.at(-1)?.onError?.(
+        new Error('404 Not Found: model_not_found'),
+      )
+      mocks.chatRuntimeOptions.at(-1)?.onFinish?.({
+        isError: true,
+        messages: [],
+      })
+    })
+    expect(rendered.getByTestId('teacher-runtime-error').textContent).toContain('404')
+    expect(rendered.getByTestId('teacher-runtime-error-settings')).toBeTruthy()
   })
 
   it('does not turn an intentional stop into an error banner', async () => {

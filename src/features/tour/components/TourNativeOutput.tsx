@@ -1,16 +1,19 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import type { OutputChannel } from 'vscode'
-import { stripTerminalSequences } from '@/lib/compiler-output'
-import { HMR_SLOT_KEYS, hmrSlot } from '@/lib/hmr-store'
-import { ensureExtensionHost } from '@/lib/monaco/vscode-api/extension-host'
+import { CircleAlert, LoaderCircle, Square, Terminal, Wrench, X } from 'lucide-react'
+import { useLingui } from '@lingui/react/macro'
+import { AnsiOutput } from '@/components/AnsiOutput'
+import { Button } from '@/components/ui/button'
+import type { RunResult } from '@/lib/runner'
+import { formatLocalizedRunFailure } from '@/service/run'
+import { cn } from '@/lib/utils'
 import styles from './TourEditor.module.css'
 
 type OutputTab = 'program' | 'tool'
 
-interface TourNativeOutputProps {
-  locale: string
+export interface TourNativeOutputProps {
+  locale?: string
   expanded: boolean
   revealRequest: number
   programOutput: string
@@ -18,206 +21,175 @@ interface TourNativeOutputProps {
   activeTab: OutputTab
   onActiveTabChange: (tab: OutputTab) => void
   onClose: () => void
+  running?: boolean
+  onCancelRun?: () => void
+  runResult?: RunResult | null
 }
 
-type Channels = Record<OutputTab, OutputChannel>
+/**
+ * Lightweight React output panel backed by `AnsiOutput` so Tour preserves
+ * ANSI-colored compiler diagnostics without loading VS Code's workbench
+ * views/output service overrides.
+ */
+export function TourNativeOutput({
+  expanded,
+  revealRequest,
+  programOutput,
+  compilerOutput,
+  activeTab,
+  onActiveTabChange,
+  onClose,
+  running = false,
+  onCancelRun,
+  runResult = null,
+}: TourNativeOutputProps) {
+  const { t } = useLingui()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const labels = {
+    region: t`运行输出`,
+    programTab: t`程序输出`,
+    compilerTab: t`编译器输出`,
+    close: t`关闭输出`,
+    running: t`正在运行…`,
+    cancel: t`取消运行`,
+    emptyProgram: t`运行代码后将在此显示程序输出。`,
+    emptyCompiler: t`暂无编译诊断输出。`,
+  }
 
-interface OutputState {
-  channels: Map<string, Channels>
-  owner?: object
-  parking?: HTMLDivElement
-}
-
-interface MountedOutput {
-  updateContents: (program: string, compiler: string) => void
-  updateVisibility: (expanded: boolean, tab: OutputTab, revealRequest: number) => void
-}
-
-// Like the LSP channel, these channels outlive React mounts: the extension API
-// registers them asynchronously, so immediate disposal can race registration.
-const outputState = hmrSlot<OutputState>(HMR_SLOT_KEYS.TOUR_OUTPUT_CHANNELS, () => ({
-  channels: new Map(),
-}))
-
-/** Hosts VS Code's singleton Output panel after the code editor is ready. */
-export function TourNativeOutput(props: TourNativeOutputProps) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const mountedRef = useRef<MountedOutput | null>(null)
-  const propsRef = useRef(props)
-  propsRef.current = props
-  const locale = props.locale === 'en' ? 'en' : 'zh'
+  const currentText = activeTab === 'program' ? programOutput : compilerOutput
+  const hasProgram = programOutput.trim().length > 0
+  const hasCompiler = compilerOutput.trim().length > 0
+  const failureMessage = runResult?.phase === null
+    ? formatLocalizedRunFailure(runResult)
+    : null
 
   useEffect(() => {
-    const container = containerRef.current
-    if (!container)
+    if (!expanded || !scrollRef.current)
       return
-
-    let cancelled = false
-    let release: (() => void) | undefined
-    const owner = {}
-
-    async function mount() {
-      await ensureExtensionHost()
-      if (cancelled)
-        return
-
-      const [views, { getService, IOutputService }, { window }] = await Promise.all([
-        import('@codingame/monaco-vscode-views-service-override'),
-        import('@codingame/monaco-vscode-api/services'),
-        import('@codingame/monaco-vscode-extension-api'),
-      ])
-      const outputService = await getService(IOutputService)
-      if (cancelled)
-        return
-
-      let channels = outputState.channels.get(locale)
-      if (!channels) {
-        channels = {
-          program: window.createOutputChannel(locale === 'en' ? 'Program Output' : '程序输出') as unknown as OutputChannel,
-          tool: window.createOutputChannel(locale === 'en' ? 'Compiler Output' : '编译输出') as unknown as OutputChannel,
-        }
-        outputState.channels.set(locale, channels)
-      }
-      const ownedChannels = channels
-      outputState.owner = owner
-      const attachment = views.renderPanelPart(container!)
-      const panel = container!.firstElementChild
-      let ownVisibilityChange = false
-      let expectedChannel: string | undefined
-      let lastExpanded = false
-      let lastTab: OutputTab | undefined
-      let lastRevealRequest: number | undefined
-      let lastProgram: string | undefined
-      let lastCompiler: string | undefined
-
-      const visibility = views.onPartVisibilityChange(views.Parts.PANEL_PART, (visible) => {
-        if (!visible && !ownVisibilityChange && outputState.owner === owner && propsRef.current.expanded)
-          propsRef.current.onClose()
-        if (visible && !propsRef.current.expanded) {
-          // A queued extension-host show request may finish after React closes.
-          queueMicrotask(() => {
-            if (!cancelled && outputState.owner === owner && !propsRef.current.expanded)
-              mountedRef.current?.updateVisibility(false, propsRef.current.activeTab, propsRef.current.revealRequest)
-          })
-        }
-      })
-      const activeChannel = outputService.onActiveOutputChannel((id) => {
-        if (outputState.owner !== owner || !propsRef.current.expanded)
-          return
-        const label = outputService.getChannelDescriptor(id)?.label
-        // Registering the first channel also activates it. Ignore that bootstrap
-        // event until the channel requested by React has become active.
-        if (expectedChannel && label !== expectedChannel)
-          return
-        const tab = label === ownedChannels.program.name
-          ? 'program'
-          : label === ownedChannels.tool.name ? 'tool' : undefined
-        if (!tab)
-          return
-        expectedChannel = undefined
-        lastTab = tab
-        if (tab !== propsRef.current.activeTab)
-          propsRef.current.onActiveTabChange(tab)
-      })
-
-      const mounted: MountedOutput = {
-        updateContents(program, compiler) {
-          const update = (channel: OutputChannel, value: string) => {
-            const text = stripTerminalSequences(value)
-            if (text)
-              channel.replace(text)
-            else
-              channel.clear()
-          }
-          // Do not replay unchanged props after the native Clear action or when
-          // switching channels; the output model remains owned by VS Code.
-          if (lastProgram !== program) {
-            update(ownedChannels.program, program)
-            lastProgram = program
-          }
-          if (lastCompiler !== compiler) {
-            update(ownedChannels.tool, compiler)
-            lastCompiler = compiler
-          }
-        },
-        updateVisibility(expanded, tab, revealRequest) {
-          if (outputState.owner !== owner)
-            return
-          // Each accepted run reveals its output even if the native selector is
-          // showing another log channel while React's selected tab is unchanged.
-          if (expanded && (!lastExpanded || lastTab !== tab || lastRevealRequest !== revealRequest)) {
-            expectedChannel = outputService.getActiveChannel()?.label === ownedChannels[tab].name
-              ? undefined
-              : ownedChannels[tab].name
-            ownedChannels[tab].show(true)
-          }
-          else if (!expanded) {
-            expectedChannel = undefined
-            ownVisibilityChange = true
-            try {
-              views.setPartVisibility(views.Parts.PANEL_PART, false)
-            }
-            finally {
-              ownVisibilityChange = false
-            }
-          }
-          lastExpanded = expanded
-          lastTab = tab
-          lastRevealRequest = revealRequest
-        },
-      }
-      mountedRef.current = mounted
-      release = () => {
-        visibility.dispose()
-        activeChannel.dispose()
-        attachment.dispose()
-        if (mountedRef.current === mounted)
-          mountedRef.current = null
-        if (outputState.owner !== owner)
-          return
-        outputState.owner = undefined
-        views.setPartVisibility(views.Parts.PANEL_PART, false)
-        // attachPart only releases its observer. Park the live singleton before
-        // React removes this host, so route changes can attach it again.
-        if (panel?.parentElement === container) {
-          if (!outputState.parking) {
-            outputState.parking = document.createElement('div')
-            outputState.parking.hidden = true
-            outputState.parking.dataset.tourOutputParking = ''
-            document.body.append(outputState.parking)
-          }
-          outputState.parking.append(panel)
-        }
-      }
-      const current = propsRef.current
-      mounted.updateContents(current.programOutput, current.compilerOutput)
-      mounted.updateVisibility(current.expanded, current.activeTab, current.revealRequest)
-    }
-
-    void mount().catch((error) => {
-      release?.()
-      if (!cancelled)
-        console.error('[tour-output] Could not mount the native Output panel', error)
-    })
-    return () => {
-      cancelled = true
-      release?.()
-    }
-  }, [locale])
-
-  useEffect(() => {
-    mountedRef.current?.updateContents(props.programOutput, props.compilerOutput)
-  }, [props.programOutput, props.compilerOutput])
-
-  useEffect(() => {
-    mountedRef.current?.updateVisibility(props.expanded, props.activeTab, props.revealRequest)
-  }, [props.expanded, props.activeTab, props.revealRequest])
+    scrollRef.current.scrollTop = 0
+  }, [expanded, revealRequest, activeTab])
 
   return (
-    <div
-      ref={containerRef}
+    <section
+      aria-label={labels.region}
       data-tour-native-output
-      className={styles.nativeOutput}
-    />
+      className={cn(styles.nativeOutput, 'flex flex-col bg-background text-foreground')}
+    >
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-2">
+        <div role="tablist" aria-label={labels.region} className="flex items-center gap-1">
+          <button
+            type="button"
+            role="tab"
+            id="tour-output-tab-program"
+            aria-selected={activeTab === 'program'}
+            aria-controls="tour-output-panel-body"
+            onClick={() => onActiveTabChange('program')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              activeTab === 'program'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+            )}
+          >
+            <Terminal className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{labels.programTab}</span>
+            {hasProgram && (
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-emerald-500"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tour-output-tab-tool"
+            aria-selected={activeTab === 'tool'}
+            aria-controls="tour-output-panel-body"
+            onClick={() => onActiveTabChange('tool')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              activeTab === 'tool'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+            )}
+          >
+            <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{labels.compilerTab}</span>
+            {runResult?.phase === null || runResult?.phase === 'compile'
+              ? <CircleAlert className="size-3.5 shrink-0 text-error-foreground" aria-hidden="true" />
+              : hasCompiler && (
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-amber-500"
+                />
+              )}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {running && onCancelRun && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={onCancelRun}
+              className="h-6 gap-1 px-2 text-[11px] text-error-foreground hover:text-error-foreground"
+            >
+              <Square className="size-2.5 fill-current" aria-hidden="true" />
+              <span>{labels.cancel}</span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={labels.close}
+            title={labels.close}
+            onClick={onClose}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        id="tour-output-panel-body"
+        role="tabpanel"
+        aria-labelledby={activeTab === 'program' ? 'tour-output-tab-program' : 'tour-output-tab-tool'}
+        className="min-h-0 flex-1 overflow-auto p-3 text-xs leading-relaxed"
+      >
+        {running
+          ? (
+              <div role="status" className="flex items-center gap-2 text-muted-foreground">
+                <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                <span>{labels.running}</span>
+              </div>
+            )
+          : activeTab === 'tool' && failureMessage !== null
+            ? (
+                <div role="alert" className="flex items-start gap-2 rounded-md border border-error-foreground/30 bg-error-foreground/5 p-2.5 text-error-foreground">
+                  <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <p className="m-0 font-medium">{failureMessage}</p>
+                </div>
+              )
+            : currentText
+              ? (
+                  <AnsiOutput
+                    text={currentText}
+                    className="m-0 whitespace-pre-wrap break-words font-mono"
+                  />
+                )
+              : (
+                  <p className="text-muted-foreground">
+                    {activeTab === 'program' ? labels.emptyProgram : labels.emptyCompiler}
+                  </p>
+                )}
+      </div>
+    </section>
   )
 }
