@@ -176,7 +176,9 @@ describe('tour page e2e', () => {
       expect(await toggle.getAttribute('aria-expanded')).toBe('true')
       await expect.poll(() => mobilePage.getByRole('button', { name: '运行', exact: true }).isEnabled(), { timeout: 90_000 }).toBe(true)
       await mobilePage.getByRole('button', { name: '运行', exact: true }).click()
-      await mobilePage.getByText(/mobile-output-kept/).waitFor({ state: 'visible' })
+      const output = editorContent.locator('#tour-output-content').getByRole('tabpanel')
+      await output.waitFor({ state: 'visible' })
+      await expect.poll(() => output.textContent()).toContain('mobile-output-kept')
 
       const editor = editorContent.locator('#tour-code-panel .monaco-editor')
       const editorLines = editor.locator('.view-lines')
@@ -205,7 +207,8 @@ describe('tour page e2e', () => {
       expect(await editorContent.getAttribute('aria-hidden')).not.toBe('true')
       await expect.poll(() => editorLines.textContent()).toContain('mobile-draft-kept')
       expect(await mountedEditor!.evaluate(element => element.isConnected)).toBe(true)
-      expect(await mobilePage.getByText(/mobile-output-kept/).isVisible()).toBe(true)
+      await output.waitFor({ state: 'visible' })
+      await expect.poll(() => output.textContent()).toContain('mobile-output-kept')
 
       await toggle.click()
       await next.click()
