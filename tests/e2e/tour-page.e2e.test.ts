@@ -245,7 +245,7 @@ describe('tour page e2e', () => {
     }
   }, 120_000)
 
-  it('keeps mobile code actions above the editor and preserves independent native output channels', async () => {
+  it('keeps mobile code actions above the editor and preserves independent output channels', async () => {
     const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } })
     const runRequests: Route[] = []
     const diagnostic = 'main.cj:3:5: error: undeclared identifier: missingValue'
@@ -265,12 +265,12 @@ describe('tour page e2e', () => {
       const editorLines = editor.locator('.view-lines')
       const outputToggle = editorContent.locator('[aria-controls="tour-output-content"]')
       const outputContent = editorContent.locator('#tour-output-content')
-      const channelSelector = outputContent.getByRole('combobox', { name: '切换输出', exact: true })
-      const outputEditor = outputContent.locator('.output-view .monaco-editor')
-      const outputLines = outputEditor.locator('.view-lines')
-      const outputText = async () => (await outputLines.textContent())?.replace(/\u00A0/g, ' ').trim()
-      const selectedChannel = () => channelSelector.locator('option:checked').textContent()
-      const hidePanel = outputContent.getByRole('button', { name: /^隐藏面板/ })
+      const compilerTab = outputContent.getByRole('tab', { name: '编译器输出', exact: true })
+      const programTab = outputContent.getByRole('tab', { name: '程序输出', exact: true })
+      const outputBody = outputContent.getByRole('tabpanel')
+      const outputText = async () => (await outputBody.textContent())?.trim()
+      const selectedChannel = () => outputContent.getByRole('tab', { selected: true }).textContent()
+      const hidePanel = outputContent.getByRole('button', { name: '关闭输出', exact: true })
       await expect.poll(() => run.isEnabled(), { timeout: 90_000 }).toBe(true)
       expect(await title.isVisible()).toBe(true)
       expect(await editorContent.getByRole('button', { name: '展开输出', exact: true }).isVisible()).toBe(true)
@@ -294,16 +294,15 @@ describe('tour page e2e', () => {
       expect(runBox.height).toBeGreaterThanOrEqual(44)
       expect(outputToggleBox.width).toBeGreaterThanOrEqual(44)
       expect(outputToggleBox.height).toBeGreaterThanOrEqual(44)
-      expect(await run.evaluate(element => element.closest('.monaco-toolbar .monaco-action-bar') !== null)).toBe(true)
+      expect(await editorContent.getByRole('toolbar', { name: '示例代码' }).getByRole('button', { name: '运行', exact: true }).isVisible()).toBe(true)
 
       await editorLines.locator('.view-line').first().click()
       await mobilePage.keyboard.press('ControlOrMeta+Home')
       await mobilePage.keyboard.insertText('// mobile-reset-draft\n')
       await expect.poll(() => editorLines.textContent()).toContain('mobile-reset-draft')
-      await editorContent.getByRole('button', { name: '更多代码操作', exact: true }).click()
-      await mobilePage.getByRole('menuitem', { name: '格式化', exact: true }).waitFor({ state: 'visible' })
-      // Monaco installs its mouse-up handler after a 100ms opening guard.
-      await mobilePage.getByRole('menuitem', { name: '重置', exact: true }).click({ delay: 150 })
+      const toolbar = editorContent.getByRole('toolbar', { name: '示例代码' })
+      expect(await toolbar.getByRole('button', { name: '格式化', exact: true }).isEnabled()).toBe(true)
+      await toolbar.getByRole('button', { name: '重置', exact: true }).click()
       await expect.poll(() => editorLines.textContent()).not.toContain('mobile-reset-draft')
       expect(await editorLines.textContent()).toMatch(/let\s+greeting/)
 
@@ -326,7 +325,7 @@ describe('tour page e2e', () => {
       } })
       await expect.poll(outputText).toContain(diagnostic)
       expect(await outputContent.isVisible()).toBe(true)
-      await expect.poll(selectedChannel).toBe('编译输出')
+      await expect.poll(selectedChannel).toBe('编译器输出')
 
       await expect.poll(() => run.isEnabled()).toBe(true)
       await hidePanel.click()
@@ -353,12 +352,9 @@ describe('tour page e2e', () => {
 
       const mountedOutputHost = await outputContent.locator('[data-tour-native-output]').elementHandle()
       expect(mountedOutputHost).not.toBeNull()
-      expect(await outputContent.locator('pre').count()).toBe(0)
-      await outputLines.locator('.view-line').first().click()
-      await mobilePage.keyboard.press('ControlOrMeta+A')
-      await mobilePage.keyboard.type('must-not-edit-output')
-      expect(await outputText()).toContain('mobile-retry-succeeded')
-      expect(await outputText()).not.toContain('must-not-edit-output')
+      const outputTextElement = outputBody.locator('pre')
+      expect(await outputTextElement.evaluate(element => element.isContentEditable)).toBe(false)
+      expect(await outputTextElement.textContent()).toContain('mobile-retry-succeeded')
 
       await hidePanel.click()
       await expect.poll(async () => (await mobilePage.locator('#tour-output-panel').boundingBox())?.height ?? 0).toBeLessThan(1)
@@ -372,39 +368,19 @@ describe('tour page e2e', () => {
       expect(await outputContent.isVisible()).toBe(true)
       await expect.poll(outputText).toContain('mobile-retry-succeeded')
       expect(await mountedOutputHost!.evaluate(element => element.isConnected)).toBe(true)
-      expect(await outputEditor.isVisible()).toBe(true)
+      expect(await outputTextElement.isVisible()).toBe(true)
       expect(runRequests).toHaveLength(2)
 
-      await channelSelector.selectOption({ label: '编译输出' })
+      await compilerTab.click()
       await expect.poll(outputText).toContain(compilerOutput)
       expect(await outputText()).not.toContain('mobile-retry-succeeded')
-      await channelSelector.selectOption({ label: '程序输出' })
+      await programTab.click()
       await expect.poll(outputText).toContain('mobile-retry-succeeded')
       expect(await outputText()).not.toContain(compilerOutput)
 
-      // Exercise VS Code's real Clear Output command, then ensure React does not replay old props.
-      await outputContent.getByRole('button', { name: '清除输出', exact: true }).click()
-      await expect.poll(outputText).toBe('')
-      await channelSelector.selectOption({ label: '编译输出' })
-      await expect.poll(outputText).toContain(compilerOutput)
-      await channelSelector.selectOption({ label: '程序输出' })
-      await expect.poll(outputText).toBe('')
-      await hidePanel.click()
-      await expect.poll(() => outputToggle.getAttribute('aria-expanded')).toBe('false')
-      await outputToggle.click()
-      await expect.poll(() => outputToggle.getAttribute('aria-expanded')).toBe('true')
-      await expect.poll(selectedChannel).toBe('程序输出')
-      await expect.poll(outputText).toBe('')
-      await channelSelector.selectOption({ label: '编译输出' })
-      await expect.poll(outputText).toContain(compilerOutput)
-      await channelSelector.selectOption({ label: '程序输出' })
-      await expect.poll(outputText).toBe('')
-      expect(runRequests).toHaveLength(2)
-
-      // React still considers Program active after a native-only log selection.
-      // Every accepted run must explicitly reveal Program before the response.
-      await channelSelector.selectOption({ label: 'Cangjie' })
-      await expect.poll(selectedChannel).toBe('Cangjie')
+      // A new run reveals the program channel even if the compiler tab is selected.
+      await compilerTab.click()
+      await expect.poll(selectedChannel).toBe('编译器输出')
       await run.click()
       await expect.poll(() => runRequests.length).toBe(3)
       await expect.poll(selectedChannel).toBe('程序输出')
@@ -446,10 +422,10 @@ describe('tour page e2e', () => {
       const codePanel = editorContent.locator('#tour-code-panel')
       const editor = codePanel.locator('.monaco-editor')
       const outputPanel = editorContent.locator('#tour-output-panel')
-      const outputEditor = outputPanel.locator('.output-view .monaco-editor')
+      const outputBody = outputPanel.getByRole('tabpanel')
       const outputToggle = editorContent.locator('[aria-controls="tour-output-content"]')
       const run = editorContent.getByRole('button', { name: '运行', exact: true })
-      const more = editorContent.getByRole('button', { name: '更多代码操作', exact: true })
+      const format = editorContent.getByRole('button', { name: '格式化', exact: true })
       const statusBar = editorContent.locator('#tour-editor-statusbar')
       await expect.poll(() => run.isEnabled(), { timeout: 90_000 }).toBe(true)
       await statusBar.getByText('Cangjie', { exact: true }).waitFor({ state: 'visible' })
@@ -462,11 +438,10 @@ describe('tour page e2e', () => {
         const panelRect = element.closest('#tour-code-panel')!.getBoundingClientRect()
         return Math.max(0, Math.min(editorRect.bottom, panelRect.bottom) - Math.max(editorRect.top, panelRect.top))
       })
-      const outputBodyHeight = () => outputEditor.evaluate((element) => {
-        const editorRect = element.getBoundingClientRect()
-        const bodyRect = element.closest('.output-view')!.getBoundingClientRect()
+      const outputBodyHeight = () => outputBody.evaluate((element) => {
+        const bodyRect = element.getBoundingClientRect()
         const panelRect = element.closest('#tour-output-panel')!.getBoundingClientRect()
-        return Math.max(0, Math.min(editorRect.bottom, bodyRect.bottom, panelRect.bottom) - Math.max(editorRect.top, bodyRect.top, panelRect.top))
+        return Math.max(0, Math.min(bodyRect.bottom, panelRect.bottom) - Math.max(bodyRect.top, panelRect.top))
       })
       const expectUsableWorkspace = async (minimumCodeHeight: number) => {
         await expect.poll(codeHeight).toBeGreaterThanOrEqual(minimumCodeHeight)
@@ -480,7 +455,7 @@ describe('tour page e2e', () => {
         expect(statusBox.height).toBeCloseTo(22, 0)
         expect(statusBox.y).toBeGreaterThanOrEqual(outputBox.y + outputBox.height - 1)
         expect(Math.abs(statusBox.y + statusBox.height - (workspaceBox.y + workspaceBox.height))).toBeLessThanOrEqual(1)
-        for (const control of [run, outputToggle, more]) {
+        for (const control of [run, outputToggle, format]) {
           const box = (await control.boundingBox())!
           expect(box.width).toBeGreaterThanOrEqual(44)
           expect(box.height).toBeGreaterThanOrEqual(44)
