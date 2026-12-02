@@ -104,7 +104,7 @@ describe('tour page e2e', () => {
     await expect.poll(() => editorCode.textContent()).toMatch(/let\s+language/)
 
     await expect.poll(() => page.locator('[data-tour-highlight="prev"]').isEnabled()).toBe(true)
-    await expect.poll(() => page.getByText(/2\s*\/\s*\d+/).isVisible()).toBe(true)
+    await expect.poll(() => page.getByLabel(/^第 2 节，共 \d+ 节$/).filter({ visible: true }).isVisible()).toBe(true)
 
     await page.goBack()
     await page.waitForURL(url => url.pathname === '/zh/tour/welcome/1')

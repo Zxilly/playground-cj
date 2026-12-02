@@ -60,14 +60,16 @@ describe('playground initial load', () => {
     }
   }, 120_000)
 
-  it('includes the correct sibling tour link in the server HTML', async () => {
+  it('includes the correct local tour entry in the server HTML', async () => {
     const api = await request.newContext()
     try {
       const response = await api.get(`${baseUrl}/en`, {
-        headers: { 'host': 'playground.cj.zxilly.dev', 'x-forwarded-proto': 'https' },
+        headers: { 'host': 'play.cj.zxilly.com', 'x-forwarded-proto': 'https' },
       })
       const html = await response.text()
-      expect(html.includes('href="https://tour.cj.zxilly.dev/en"')).toBe(true)
+      expect(response.ok()).toBe(true)
+      expect(html).toContain('href="/en/tour"')
+      expect((await api.get(`${baseUrl}/en/tour`)).ok()).toBe(true)
     }
     finally {
       await api.dispose()
@@ -136,17 +138,18 @@ describe('playground initial load', () => {
         .filter(entry => entry.name.includes('.woff2'))
         .every(entry => (entry as PerformanceResourceTiming).decodedBodySize < 150_000))).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-      // Exercise the deferred UI chunks and the current server-provided catalog.
-      const languageTrigger = page.getByRole('combobox', { name: locale === 'zh' ? '中文' : 'English', exact: true })
-      await languageTrigger.focus()
+      // The locale link replaces the old selector. Activate it by keyboard
+      // and verify opening the other locale preserves the shared code URL.
+      const targetLocale = locale === 'zh' ? 'en' : 'zh'
+      const languageLink = page.getByRole('link', { name: locale === 'zh' ? 'Switch to English' : '切换为中文', exact: true })
+      await expect.poll(() => languageLink.getAttribute('href')).toBe(`/${targetLocale}#data=${data}`)
+      await languageLink.focus()
+      expect(await languageLink.evaluate(element => element === document.activeElement)).toBe(true)
       await page.keyboard.press('Enter')
-      const languageOption = page.getByRole('option', { name: locale === 'zh' ? '中文' : 'English', exact: true })
-      await languageOption.waitFor()
-      await page.keyboard.press('Escape')
-      await expect.poll(() => languageTrigger.getAttribute('aria-expanded')).toBe('false')
-      await expect.poll(() => languageTrigger.evaluate(element => element === document.activeElement)).toBe(true)
-      await page.keyboard.press('Enter')
-      await languageOption.click()
+      await page.waitForURL(url => url.pathname === `/${targetLocale}` && url.hash === `#data=${data}`)
+      await expect.poll(() => page.locator('#editor .monaco-editor .view-lines').textContent(), { timeout: 90_000 }).toContain('shared-initial-source')
+      await page.goBack()
+      await page.waitForURL(url => url.pathname === `/${locale}` && url.hash === `#data=${data}`)
       await page.getByRole('button', { name: locale === 'zh' ? '分享' : 'Share', exact: true }).click()
       await page.getByRole('button', { name: locale === 'zh' ? '完整链接' : 'Full link', exact: true }).click()
       const dialog = page.getByRole('dialog').filter({ has: page.getByRole('textbox') })
@@ -256,7 +259,7 @@ describe('playground initial load', () => {
       await expect.poll(() => submittedCode).toBe(starterCode)
       await page.getByText('main.cj:1:1: error: mobile diagnostic').waitFor({ state: 'visible' })
       expect(await page.getByRole('tab', { name: '输出', exact: true }).getAttribute('aria-selected')).toBe('true')
-      expect(await page.getByRole('tab', { name: '编译信息', exact: true }).getAttribute('aria-selected')).toBe('true')
+      expect(await page.getByRole('tab', { name: '编译器输出', exact: true }).getAttribute('aria-selected')).toBe('true')
       expect(await mountedEditor!.evaluate(element => element.isConnected)).toBe(true)
       await page.getByRole('combobox', { name: '选择示例', exact: true }).click()
       await page.getByRole('option', { name: '数组', exact: true }).click()
