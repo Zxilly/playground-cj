@@ -1,11 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { setupI18n } from '@lingui/core'
-import { I18nProvider } from '@lingui/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContextValue } from '@/features/teach/context/workspace-context'
 import { WorkspaceContext } from '@/features/teach/context/workspace-context'
 import { useWorkspaceStore } from '@/features/teach/state/workspace-store'
+import { TestI18nProvider } from '@/modules/i18n/test-i18n'
 import { TeachWorkspaceShell } from './TeachWorkspaceShell'
 
 const viewport = vi.hoisted(() => ({ compact: false }))
@@ -30,12 +29,10 @@ const context = {
 } as WorkspaceContextValue
 
 function Wrapper({ children }: { children: ReactNode }) {
-  const i18n = setupI18n({ locale: 'en', messages: { en: {} } })
-  i18n.activate('en')
   return (
-    <I18nProvider i18n={i18n}>
+    <TestI18nProvider locale="en">
       <WorkspaceContext value={context}>{children}</WorkspaceContext>
-    </I18nProvider>
+    </TestI18nProvider>
   )
 }
 
@@ -60,23 +57,19 @@ describe('teachWorkspaceShell', () => {
     expect(screen.getByText('chat')).toBeTruthy()
   })
 
-  it('keeps navigation in the running Chat scope until the learner stops or waits', async () => {
+  it('allows browsing Review freely while a teacher response is streaming and shows a non-blocking status hint', async () => {
     render(<TeachWorkspaceShell chat={<div>chat</div>} />, { wrapper: Wrapper })
     act(() => useWorkspaceStore.getState().setTeacherChatRunMode('live'))
 
     const review = screen.getByRole('button', { name: /Review/ })
-    expect(review.getAttribute('aria-disabled')).toBe('true')
-    expect(review.getAttribute('aria-describedby')).toBe('teacher-chat-navigation-status')
-    expect(screen.getByRole('status').textContent).toContain('response is in progress')
+    expect(review.getAttribute('aria-disabled')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('AI teacher is responding')
+
     fireEvent.click(review)
-    expect(screen.getByText('viewport:live')).toBeTruthy()
+    expect(await screen.findByText('viewport:review')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /Progress/ }))
     expect(await screen.findByText('viewport:progress')).toBeTruthy()
-
-    act(() => useWorkspaceStore.getState().setTeacherChatRunMode(null))
-    fireEvent.click(review)
-    expect(await screen.findByText('viewport:review')).toBeTruthy()
   })
 
   it('opens a compact Chat for a new prefill and resets it across viewports', () => {
@@ -87,8 +80,8 @@ describe('teachWorkspaceShell', () => {
     )
     expect(screen.queryByTestId('workspace-chat')).toBeNull()
     const toggle = screen.getByRole('button', { name: 'Open teacher chat' })
-    expect(toggle.className).toContain('top-1.5')
-    expect(toggle.className).not.toContain('bottom-')
+    expect(toggle.className).not.toContain('fixed')
+    expect(toggle.className).not.toContain('top-1.5')
 
     act(() => {
       useWorkspaceStore.getState().setPendingPrefill('Please explain this.')
