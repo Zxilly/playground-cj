@@ -353,7 +353,7 @@ describe('tour page e2e', () => {
       const mountedOutputHost = await outputContent.locator('[data-tour-native-output]').elementHandle()
       expect(mountedOutputHost).not.toBeNull()
       const outputTextElement = outputBody.locator('pre')
-      expect(await outputTextElement.evaluate(element => element.isContentEditable)).toBe(false)
+      expect(await outputTextElement.evaluate(element => (element as HTMLElement).isContentEditable)).toBe(false)
       expect(await outputTextElement.textContent()).toContain('mobile-retry-succeeded')
 
       await hidePanel.click()
