@@ -85,7 +85,7 @@ describe('tour page e2e', () => {
     const next = page.locator('[data-tour-highlight="next"]')
     expect(await previous.isDisabled()).toBe(true)
     expect(await next.isEnabled()).toBe(true)
-    expect(await page.getByText(/1\s*\/\s*\d+/).isVisible()).toBe(true)
+    expect(await page.getByLabel(/^第 1 节，共 \d+ 节$/).filter({ visible: true }).innerText()).toMatch(/^\s*1\s*\/\s*\d+\s*$/)
 
     await expect.poll(() => page.getByRole('button', { name: '运行', exact: true }).isEnabled(), { timeout: 90_000 }).toBe(true)
     const editor = page.locator('#tour-code-panel .monaco-editor')
