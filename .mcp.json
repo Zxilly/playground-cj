@@ -3,7 +3,8 @@
     "shadcn": {
       "command": "npx",
       "args": [
-        "shadcn@latest",
+        "-y",
+        "shadcn@4.24.1",
         "mcp"
       ]
     },
@@ -11,7 +12,7 @@
       "type": "stdio",
       "command": "uvx",
       "args": [
-        "cangjie-mcp",
+        "cangjie-mcp==0.5.0",
         "--server-url",
         "https://cj-mcp.learningman.top",
         "--log-file",
